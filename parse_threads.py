@@ -33,6 +33,9 @@ class ThreadsParser:
             post = self._extract_post(container)
             if post:
                 self.posts.append(post)
+                
+        # Group related posts (e.g. split image/link posts)
+        self.merge_related_posts()
         
         return self.posts
     
@@ -40,19 +43,26 @@ class ThreadsParser:
         """Extract post data from a container"""
         post = {
             'caption': None,
+            'original_caption': None,
             'images': [],
             'videos': [],
             'product_urls': [],
             'timestamp': None,
             'is_reply': None,
             'reply_settings': None,
+            'comment': None,  # Field to store the text accompanying the link
             'raw_html': str(container)
         }
         
         # Extract caption (h2 text)
         caption_elem = container.find('h2', class_='_3-95 _2pim _a6-h _a6-i')
         if caption_elem:
-            post['caption'] = caption_elem.get_text(strip=True)
+            raw_caption = caption_elem.get_text(strip=True)
+            post['original_caption'] = raw_caption
+            # Extract URLs first before cleaning
+            post['product_urls'] = self._extract_urls_from_text(raw_caption)
+            # Clean caption (remove URLs)
+            post['caption'] = self._clean_caption(raw_caption)
         
         # Extract is_reply status first (needed to determine if URLs should be extracted)
         table = container.find('table')
@@ -68,11 +78,6 @@ class ThreadsParser:
                         post['is_reply'] = value.lower() == 'true'
                     elif 'Who can reply' in key:
                         post['reply_settings'] = value
-        
-        # Only extract product URLs from main posts, not replies
-        # Replies with Shopee links are comments/responses, not product posts
-        if post['caption'] and not post['is_reply']:
-            post['product_urls'] = self._extract_urls_from_text(post['caption'])
         
         # Extract images
         images = container.find_all('a', {'target': '_blank'})
@@ -102,11 +107,125 @@ class ThreadsParser:
             post['timestamp'] = timestamp_elem.get_text(strip=True)
         
         # Only return post if it has content
-        if post['caption'] or post['images'] or post['videos']:
+        # Only return post if it has content
+        if post['caption'] or post['images'] or post['videos'] or post['product_urls']:
             return post
         
         return None
     
+    def _clean_caption(self, text: str) -> str:
+        """Remove URLs from caption text"""
+        if not text:
+            return None
+            
+        # Pattern to match URLs
+        url_pattern = r'https?://[^\s\)]+'
+        
+        # Replace URLs with empty string
+        clean_text = re.sub(url_pattern, '', text)
+        
+        # Clean up extra whitespace/punctuation left behind
+        clean_text = clean_text.strip()
+        
+        return clean_text if clean_text else None
+    
+    def _parse_timestamp_str(self, timestamp_str: str) -> datetime:
+        """Parse timestamp string to datetime object"""
+        if not timestamp_str:
+            return None
+        try:
+            # Example: "Jan 17, 2026 9:21 am"
+            return datetime.strptime(timestamp_str, "%b %d, %Y %I:%M %p")
+        except ValueError:
+            return None
+
+    def merge_related_posts(self):
+        """Merge split posts (images in one, link in another) based on time proximity"""
+        from datetime import timedelta
+        
+        if not self.posts:
+            return
+
+        merged_posts = []
+        skip_indices = set()
+        
+        # Sort by timestamp descending (newest first) to ensure consistent order
+        # Our parsing reads top-down, which is typically chronological or reverse-chronological
+        # We will iterate linear scan
+        
+        for i in range(len(self.posts)):
+            if i in skip_indices:
+                continue
+                
+            current_post = self.posts[i]
+            
+            # Look ahead for a candidate to merge
+            # We only look at i+1
+            if i + 1 < len(self.posts):
+                next_post = self.posts[i+1]
+                
+                # Check timestamps
+                t1 = self._parse_timestamp_str(current_post['timestamp'])
+                t2 = self._parse_timestamp_str(next_post['timestamp'])
+                
+                if t1 and t2 and abs((t1 - t2).total_seconds()) <= 300: # 5 minutes window
+                    
+                    # Logic: Merge if they are complementary
+                    curr_has_img = len(current_post['images']) > 0
+                    curr_has_link = len(current_post['product_urls']) > 0
+                    
+                    next_has_img = len(next_post['images']) > 0
+                    next_has_link = len(next_post['product_urls']) > 0
+                    
+                    # Identify scenario
+                    is_curr_link_only = curr_has_link and not curr_has_img
+                    is_next_link_only = next_has_link and not next_has_img
+                    
+                    should_merge = False
+                    
+                    if (is_curr_link_only and next_has_img) or \
+                       (is_next_link_only and curr_has_img) or \
+                       (curr_has_img and next_has_link): # Loose coupling
+                        should_merge = True
+                        
+                    if should_merge:
+                        # MERGE NEXT INTO CURRENT
+                        # 1. Combine Images
+                        current_post['images'].extend(next_post['images'])
+                        current_post['videos'].extend(next_post['videos'])
+                        
+                        # 2. Combine URLs
+                        current_post['product_urls'].extend(next_post['product_urls'])
+                        current_post['product_urls'] = list(set(current_post['product_urls']))
+                        
+                        # 3. Handle Caption & Comment Separation
+                        if is_curr_link_only and next_has_img:
+                            # Current is "Link Post", Next is "Image Post"
+                            # Main caption comes from Image Post (Next)
+                            # Comment comes from Link Post (Current)
+                            current_post['comment'] = current_post.get('original_caption')
+                            current_post['caption'] = next_post['caption']
+                            
+                        elif is_next_link_only and curr_has_img:
+                            # Current is "Image Post", Next is "Link Post"
+                            # Main caption comes from Image Post (Current) - keep as is
+                            # Comment comes from Link Post (Next)
+                            current_post['comment'] = next_post.get('original_caption')
+                            # No change to caption needed
+                            
+                        else:
+                            # Both mixed or ambiguous, append as fallback
+                            if next_post['caption'] and next_post['caption'] != current_post['caption']:
+                                 current_post['caption'] += " | " + next_post['caption']
+                        
+                        # Mark next as skipped
+                        skip_indices.add(i+1)
+            
+            merged_posts.append(current_post)
+            
+        self.posts = merged_posts
+        print(f"Merged posts count: {len(self.posts)}")
+
     def _extract_urls_from_text(self, text: str) -> List[str]:
         """Extract URLs from caption text"""
         # Find all URLs in text
@@ -241,6 +360,7 @@ class ThreadsParser:
             post_mapping = {
                 'post_id': idx,
                 'caption': post['caption'],
+                'comment': post.get('comment'),
                 'timestamp': post['timestamp'],
                 'images': post['images'],
                 'videos': post['videos'],

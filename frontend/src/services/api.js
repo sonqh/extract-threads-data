@@ -1,4 +1,5 @@
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL || "http://localhost:8000/api";
 
 export const api = {
   // Posts
@@ -14,7 +15,9 @@ export const api = {
   },
 
   async searchPosts(query) {
-    const response = await fetch(`${API_BASE_URL}/posts/search/caption?q=${encodeURIComponent(query)}`);
+    const response = await fetch(
+      `${API_BASE_URL}/posts/search/caption?q=${encodeURIComponent(query)}`,
+    );
     return response.json();
   },
 
@@ -38,7 +41,9 @@ export const api = {
   },
 
   async getProductsByPlatform(platform) {
-    const response = await fetch(`${API_BASE_URL}/products/platform/${platform}`);
+    const response = await fetch(
+      `${API_BASE_URL}/products/platform/${platform}`,
+    );
     return response.json();
   },
 
@@ -49,7 +54,7 @@ export const api = {
 
   // Stats
   async getStats() {
-    const response = await fetch('http://localhost:8000/api/stats');
+    const response = await fetch("http://localhost:8000/api/stats");
     return response.json();
-  }
+  },
 };

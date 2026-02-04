@@ -15,47 +15,45 @@ async def get_images(
     db = get_database()
     
     posts_with_images = await db.posts.find(
-        {"images": {"$exists": True, "$ne": []}}
+        {"imageUrls": {"$exists": True, "$ne": []}}
     ).skip(skip).limit(limit).to_list(limit)
     
     images = []
     for post in posts_with_images:
-        for img in post.get("images", []):
+        for img_url in post.get("imageUrls", []):
             images.append({
-                "post_id": post["post_id"],
-                "caption": post.get("caption", ""),
-                "src": img["src"],
-                "imgbb_url": img.get("imgbb_url"),
-                "alt": img.get("alt", "")
+                "post_id": post.get("excelId") or str(post["_id"]),
+                "content": post.get("content", ""),
+                "src": img_url,
+                # Simple heuristic: if it contains 'imgbb', treat as uploaded
+                "imgbb_url": img_url if "ibb.co" in img_url else None,
+                "alt": ""
             })
     
     return images
 
 @router.get("/without-url")
 async def get_images_without_imgbb():
-    """Get images that haven't been uploaded to ImgBB yet"""
+    """Get images that look like local paths (don't start with http/https)"""
     db = get_database()
     
+    # Find posts where at least one image URL doesn't start with http
     posts = await db.posts.find({
-        "images": {
+        "imageUrls": {
             "$elemMatch": {
-                "$or": [
-                    {"imgbb_url": {"$exists": False}},
-                    {"imgbb_url": None},
-                    {"imgbb_url": ""}
-                ]
+                "$not": {"$regex": "^http"}
             }
         }
     }).to_list(1000)
     
     images = []
     for post in posts:
-        for img in post.get("images", []):
-            if not img.get("imgbb_url"):
+        for img_url in post.get("imageUrls", []):
+            if not img_url.startswith("http"):
                 images.append({
-                    "post_id": post["post_id"],
-                    "src": img["src"],
-                    "caption": post.get("caption", "")[:50]
+                    "post_id": post.get("excelId") or str(post["_id"]),
+                    "src": img_url,
+                    "content": post.get("content", "")[:50]
                 })
     
     return {
@@ -64,20 +62,25 @@ async def get_images_without_imgbb():
     }
 
 @router.put("/{post_id}/image")
-async def update_image_url(post_id: int, image_src: str, imgbb_url: str):
-    """Update ImgBB URL for a specific image in a post"""
+async def update_image_url(post_id: str, image_src: str, imgbb_url: str):
+    """Update URL for a specific image in a post (replace old URL with new)"""
     db = get_database()
     
-    result = await db.posts.update_one(
-        {
-            "post_id": post_id,
-            "images.src": image_src
-        },
-        {
-            "$set": {"images.$.imgbb_url": imgbb_url}
-        }
-    )
+    # Try by excelId
+    query = {"excelId": post_id, "imageUrls": image_src}
+    update = {"$set": {"imageUrls.$": imgbb_url}}
     
+    result = await db.posts.update_one(query, update)
+    
+    if result.matched_count == 0:
+        # Try by ObjectId
+        try:
+            from bson import ObjectId
+            query = {"_id": ObjectId(post_id), "imageUrls": image_src}
+            result = await db.posts.update_one(query, update)
+        except:
+            pass
+
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Post or image not found")
     

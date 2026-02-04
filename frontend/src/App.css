@@ -123,6 +123,15 @@ nav button.active {
   opacity: 0.9;
 }
 
+.post-comment {
+  padding: 0 1rem 1rem;
+  margin: 0;
+  font-size: 0.8rem;
+  font-style: italic;
+  color: #646cff;
+  opacity: 0.9;
+}
+
 .post-products {
   padding: 0 1rem 1rem;
 }

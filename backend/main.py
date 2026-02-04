@@ -40,7 +40,7 @@ app = FastAPI(
 # CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://localhost:5173"],  # React dev servers
+    allow_origins=["http://localhost:3000", "http://localhost:5173", "http://localhost:5175"],  # React dev servers
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -50,6 +50,17 @@ app.add_middleware(
 app.include_router(posts.router, prefix="/api/posts", tags=["posts"])
 app.include_router(images.router, prefix="/api/images", tags=["images"])
 app.include_router(products.router, prefix="/api/products", tags=["products"])
+
+from fastapi.staticfiles import StaticFiles
+import os
+
+# Mount media directory to serve local images
+# Assuming media is in the parent directory of backend
+media_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "media")
+if os.path.exists(media_path):
+    app.mount("/media", StaticFiles(directory=media_path), name="media")
+else:
+    print(f"⚠️ Media directory not found at: {media_path}")
 
 @app.get("/")
 async def root():
@@ -65,8 +76,20 @@ async def get_stats():
     """Get database statistics"""
     try:
         posts_count = await db.database.posts.count_documents({})
-        images_count = await db.database.images.count_documents({})
-        products_count = await db.database.products.count_documents({})
+        
+        # Aggregate images count
+        images_result = await db.database.posts.aggregate([
+            {"$unwind": "$imageUrls"},
+            {"$count": "total"}
+        ]).to_list(1)
+        images_count = images_result[0]["total"] if images_result else 0
+        
+        # Aggregate products count
+        products_result = await db.database.posts.aggregate([
+            {"$unwind": "$legacy_products"},
+            {"$count": "total"}
+        ]).to_list(1)
+        products_count = products_result[0]["total"] if products_result else 0
         
         return {
             "posts": posts_count,

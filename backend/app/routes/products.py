@@ -16,13 +16,13 @@ async def get_products(
     
     # Get unique products
     pipeline = [
-        {"$unwind": "$products"},
+        {"$unwind": "$legacy_products"},
         {
             "$group": {
-                "_id": "$products.url",
-                "url": {"$first": "$products.url"},
-                "platform": {"$first": "$products.platform"},
-                "product_code": {"$first": "$products.product_code"},
+                "_id": "$legacy_products.url",
+                "url": {"$first": "$legacy_products.url"},
+                "platform": {"$first": "$legacy_products.platform"},
+                "product_code": {"$first": "$legacy_products.product_code"},
                 "post_count": {"$sum": 1}
             }
         },
@@ -40,16 +40,16 @@ async def get_products_by_platform(platform: str):
     db = get_database()
     
     posts = await db.posts.find({
-        "products.platform": platform
+        "legacy_products.platform": platform
     }).to_list(1000)
     
     products = []
     for post in posts:
-        for product in post.get("products", []):
+        for product in post.get("legacy_products", []):
             if product.get("platform") == platform:
                 products.append({
-                    "post_id": post["post_id"],
-                    "caption": post.get("caption", "")[:50],
+                    "post_id": post.get("excelId") or str(post["_id"]),
+                    "content": post.get("content", "")[:50],
                     "url": product["url"],
                     "product_code": product.get("product_code")
                 })
@@ -66,10 +66,10 @@ async def get_product_stats():
     db = get_database()
     
     pipeline = [
-        {"$unwind": "$products"},
+        {"$unwind": "$legacy_products"},
         {
             "$group": {
-                "_id": "$products.platform",
+                "_id": "$legacy_products.platform",
                 "count": {"$sum": 1}
             }
         }
@@ -77,7 +77,7 @@ async def get_product_stats():
     
     stats = await db.posts.aggregate(pipeline).to_list(100)
     
-    total = await db.posts.count_documents({"products": {"$ne": []}})
+    total = await db.posts.count_documents({"legacy_products": {"$ne": []}})
     
     return {
         "total_posts_with_products": total,
